@@ -22,7 +22,7 @@ POLICY = SearchPolicy(
     provider_order=("searxng",),
     allowed_providers=frozenset({"searxng"}),
     max_providers_per_query=1,
-    timeout_seconds=10,
+    timeout_seconds=18,
     retries=0,
     cache_ttl_seconds=60,
 )
@@ -39,7 +39,7 @@ class PrivateSearxng(SearxngProvider):
             )
         try:
             async with httpx.AsyncClient(
-                timeout=timeout_seconds,
+                timeout=httpx.Timeout(timeout_seconds, connect=4),
                 trust_env=False,
                 follow_redirects=False,
                 transport=self._transport,
@@ -106,7 +106,7 @@ async def web_search(
         correlation_id=rid,
     )
     try:
-        async with asyncio.timeout(12):
+        async with asyncio.timeout(20):
             response = await search_gateway().search(request, POLICY)
     except TimeoutError:
         return dict(failure, reason="timeout")

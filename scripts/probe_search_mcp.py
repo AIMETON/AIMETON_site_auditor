@@ -14,6 +14,32 @@ from app.search_mcp import build_search_mcp
 
 
 async def probe():
+    async with httpx.AsyncClient(trust_env=False, timeout=5) as internal:
+        for path in ("/", "/config"):
+            try:
+                reply = await internal.get("http://searxng:8080" + path)
+                print(
+                    "internal",
+                    path,
+                    reply.status_code,
+                    reply.elapsed.total_seconds(),
+                    flush=True,
+                )
+                if path == "/config" and reply.is_success:
+                    config = reply.json()
+                    print(
+                        "formats",
+                        config.get("formats"),
+                        "engines",
+                        [
+                            e["name"]
+                            for e in config.get("engines", [])
+                            if "general" in e.get("categories", []) and e.get("enabled")
+                        ],
+                        flush=True,
+                    )
+            except (httpx.HTTPError, ValueError) as exc:
+                print("internal", path, type(exc).__name__, flush=True)
     token = secrets.token_hex(32)
     os.environ["AIMETON_MCP_SEARCH_TOKEN"] = token
     server = build_search_mcp(

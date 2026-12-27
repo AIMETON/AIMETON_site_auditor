@@ -93,8 +93,8 @@ from app.sef.report import (
 )
 
 
-search_mcp = build_search_mcp(MCP_TRANSPORT_SECURITY)
-search_http = search_mcp.streamable_http_app()
+async def search_http(scope, receive, send):
+    await scope["app"].state.search_http(scope, receive, send)
 
 
 @asynccontextmanager
@@ -106,7 +106,13 @@ async def lifespan(_app: FastAPI):
     _app.state.retention_runner = retention_runner
     await retention_runner.start()
     try:
-        async with mcp.session_manager.run(), admin_mcp.session_manager.run(), search_mcp.session_manager.run():
+        search_mcp = build_search_mcp(MCP_TRANSPORT_SECURITY)
+        _app.state.search_http = search_mcp.streamable_http_app()
+        async with (
+            mcp.session_manager.run(),
+            admin_mcp.session_manager.run(),
+            search_mcp.session_manager.run(),
+        ):
             yield
     finally:
         await retention_runner.stop()
