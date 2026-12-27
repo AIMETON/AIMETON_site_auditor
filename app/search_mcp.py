@@ -15,7 +15,11 @@ from pydantic import Field
 from app.search_gateway.factory import DEFAULT_SEARXNG_ENGINES
 from app.search_gateway.gateway import SearchGateway
 from app.search_gateway.models import FallbackReason, SearchPolicy, SearchRequest
-from app.search_gateway.providers import ProviderError, SearxngProvider
+from app.search_gateway.providers import (
+    ProviderDegradation,
+    ProviderError,
+    SearxngProvider,
+)
 from app.search_gateway.scheduler import ScheduledProvider
 
 POLICY = SearchPolicy(
@@ -31,6 +35,31 @@ INTERNAL = "http://searxng:8080"
 
 class PrivateSearxng(SearxngProvider):
     """Use form POST to keep q out of request URLs and HTTP access logs."""
+
+    def _classify_unresponsive(self, unresponsive):
+        # A CAPTCHA for one upstream must not suspend timed-out peers for a day.
+        summary = super()._classify_unresponsive(unresponsive)
+        if not summary:
+            return None
+        reasons = []
+        for row in unresponsive[:16]:
+            failure = super()._classify_unresponsive([row])
+            if not failure:
+                continue
+            if (
+                failure.reason == FallbackReason.PROVIDER_ERROR
+                and "timeout" in str(row).casefold()
+            ):
+                failure = ProviderDegradation(FallbackReason.TIMEOUT, failure.upstreams)
+            super()._record_degradation(failure)
+            reasons.append(failure.reason)
+        if reasons and len(set(reasons)) == 1:
+            return ProviderDegradation(reasons[0], summary.upstreams)
+        return ProviderDegradation(FallbackReason.PROVIDER_ERROR, summary.upstreams)
+
+    def _record_degradation(self, degradation):
+        # Already recorded separately above. Never re-apply the combined reason.
+        pass
 
     async def _request_json(self, method, url, *, timeout_seconds, params):
         if url != INTERNAL + "/search":

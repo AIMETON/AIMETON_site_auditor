@@ -5,8 +5,12 @@ HTTPS and a separate random bearer token (at least 32 ASCII characters)
 injected as AIMETON_MCP_SEARCH_TOKEN through the deployment secret store.
 No default credential. An absent credential or reuse of the admin credential
 denies access. Do not copy upstream keys into clients. Keep the public and
-administrative profiles separate. Revoke by removing the scoped secret and
-restarting the service through the deployment process.
+administrative profiles separate. Stage creates its own random search-only token on first deployment under
+.deployments/search-mcp.env in the Stage stack (mode 0600). To disable, set
+the variable to empty in that file and recreate the service. Deleting the
+file generates a new token at the next deployment. For live TLS acceptance
+run python3 scripts/verify_search_stage.py with this file path on Stage.
+Never print or pass the token as a command argument.
 
 Only public queries are permitted. web_search(query, limit=10, language="ru-RU")
 accepts 1–400 characters, 1–20 results and a language like en or en-US.

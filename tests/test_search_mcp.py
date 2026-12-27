@@ -153,3 +153,18 @@ async def test_blocked(calls, monkeypatch, key, value):
     monkeypatch.setenv(key, value)
     result = await sm.web_search("blocked")
     assert result["state"] == "unavailable" and not calls
+
+
+def test_mixed_engine_cooldowns():
+    provider = sm.PrivateSearxng(
+        sm.INTERNAL, engines=("bing", "startpage"), clock=lambda: 0
+    )
+    combined = provider._classify_unresponsive(
+        [["bing", "timeout"], ["startpage", "Suspended: CAPTCHA"]]
+    )
+    provider._record_degradation(combined)
+    delays = {
+        item.upstream: item.retry_after_seconds
+        for item in provider.upstream_cooldowns()
+    }
+    assert delays == {"bing": 60, "startpage": 86400}

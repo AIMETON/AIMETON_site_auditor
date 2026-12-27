@@ -94,11 +94,25 @@ configure_runtime_secrets() {
         "$RUNTIME_SECRETS_FILE" || true
     fi
   } > "$secret_tmp"
+  # Dedicated Stage-only credential, never shared with the public/admin profiles.
+  local search_env="$DEPLOY_ROOT/search-mcp.env"
+  if [[ ! -e "$search_env" ]]; then
+    (umask 077; set -C; python3 -c 'import secrets; print("AIMETON_MCP_SEARCH_TOKEN=" + secrets.token_hex(32))' > "$search_env")
+  fi
+  [[ -f "$search_env" && ! -L "$search_env" && -O "$search_env" ]] || fail "Invalid search credential file"
+  chmod 600 "$search_env"
+  python3 - "$search_env" <<'PYVERIFY'
+import re, sys
+from pathlib import Path
+if not re.fullmatch(rb"AIMETON_MCP_SEARCH_TOKEN=([0-9a-f]{64})?\n", Path(sys.argv[1]).read_bytes()):
+    raise SystemExit("Invalid search credential format")
+PYVERIFY
   cat > "$override_tmp" <<EOF
 services:
   $SERVICE:
     env_file:
       - $RUNTIME_SECRETS_FILE
+      - $search_env
     environment:
       YANDEX_CLOUD_FOLDER_ID: "$YANDEX_CLOUD_FOLDER_ID"
       TAVILY_SEARCH_COST_USD: "$TAVILY_SEARCH_COST_USD"
@@ -360,3 +374,14 @@ docker ps --filter "name=$CONTAINER" --format 'container={{.Names}} image={{.Ima
 cleanup_by_count 'app-source.backup.*' "$BACKUP_KEEP" 'backup'
 cleanup_by_count 'app-source.failed.*' "$FAILED_KEEP" 'failed'
 cleanup_by_count 'app-source.manual-failed.*' "$FAILED_KEEP" 'manual-failed'
+
+
+# Report search acceptance separately: an upstream outage must not roll back Auditor.
+if [[ -f "$SOURCE_DIR/scripts/verify_search_stage.py" && ! -e "$DEPLOY_ROOT/search-mcp.verified" ]] && grep -q '^AIMETON_MCP_SEARCH_TOKEN=.' "$DEPLOY_ROOT/search-mcp.env"; then
+  if python3 "$SOURCE_DIR/scripts/verify_search_stage.py" "$DEPLOY_ROOT/search-mcp.env"; then
+    printf '%s\n' "$DEPLOY_SHA" > "$DEPLOY_ROOT/search-mcp.verified"
+    log "MCP SEARCH HTTPS ACCEPTED $DEPLOY_SHA"
+  else
+    log "::warning::MCP SEARCH HTTPS NOT VERIFIED $DEPLOY_SHA"
+  fi
+fi
