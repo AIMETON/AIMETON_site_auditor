@@ -34,7 +34,7 @@ async def probe():
                         [
                             (e["name"], e.get("timeout"))
                             for e in config.get("engines", [])
-                            if "general" in e.get("categories", []) and e.get("enabled")
+                            if e.get("enabled")
                         ],
                         flush=True,
                     )
@@ -43,6 +43,7 @@ async def probe():
         try:
             form = {
                 "q": "Python official documentation",
+                "timeout_limit": "9",
                 "format": "json",
                 "language": "en-US",
                 "safesearch": 1,
@@ -80,10 +81,10 @@ async def probe():
             extra = await internal.post(
                 "http://searxng:8080/search",
                 data={
-                    "q": "Python",
+                    "q": "searxng",
                     "language": "en-US",
                     "format": "json",
-                    "engines": "wikipedia,wikidata",
+                    "engines": "wikipedia,wikidata,github,stackoverflow,pypi,arxiv",
                 },
                 timeout=15,
             )
@@ -92,6 +93,10 @@ async def probe():
                 "reference engines",
                 len(data.get("results", [])),
                 data.get("unresponsive_engines", []),
+                [
+                    (r.get("engine"), urlsplit(r.get("url", "")).hostname)
+                    for r in data.get("results", [])[:10]
+                ],
                 flush=True,
             )
         except (httpx.HTTPError, ValueError) as exc:
