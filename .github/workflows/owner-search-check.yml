@@ -1,0 +1,59 @@
+name: One-shot Stage provider acceptance
+on:
+  push:
+    branches: [diagnostics/1037-stage-once-20261227]
+permissions: {}
+jobs:
+  check:
+    if: github.run_attempt == '1' && github.repository == 'AIMETON/AIMETON_site_auditor'
+    runs-on: [self-hosted, Linux, X64, stage, auditor]
+    timeout-minutes: 4
+    environment: stage
+    steps:
+      - name: Check approved Stage providers at most once each
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker exec -i aimeton-auditor python - <<'PY'
+          import asyncio, httpx, os, logging, sqlite3
+          from decimal import Decimal
+          from urllib.parse import urlsplit
+          from app.search_gateway import SearchRequest, SearchPolicy, SearchGateway, get_search_gateway, search_policy_from_env
+          from app.search_strategy_settings import SETTINGS_KEY, SearchStrategySettingsRecord
+          logging.disable(logging.CRITICAL)
+          with sqlite3.connect("file:"+os.environ["AIMETON_RUNTIME_DB"]+"?mode=ro",uri=True) as db:
+              row=db.execute("select value from runtime_meta where key=?",(SETTINGS_KEY,)).fetchone()
+          rec=SearchStrategySettingsRecord.model_validate_json(row[0])
+          rec.settings.validate_relationships()
+          policy=rec.settings.apply_search_policy(search_policy_from_env())
+          print("Stage",rec.settings.global_settings.active_tariff,policy.strategy,policy.provider_order,sorted(policy.allowed_providers),flush=True)
+          registered=get_search_gateway()
+          targets={"yandex":("RUB","0.01","searchapi.api.cloud.yandex.net"),"tavily":("USD","0.008","api.tavily.com")}
+          sent=set()
+          send=httpx.AsyncClient.send
+          async def once(self,request,**kwargs):
+              host=request.url.host
+              if request.method!="POST" or request.url.scheme!="https" or host not in {t[2] for t in targets.values()} or host in sent:
+                  raise RuntimeError("request refused")
+              sent.add(host)
+              kwargs["follow_redirects"]=False
+              response=await send(self,request,**kwargs)
+              print("HTTP",host,response.status_code,flush=True)
+              return response
+          httpx.AsyncClient.send=once
+          async def main():
+              for name,(currency,cap,host) in targets.items():
+                  provider=registered._providers[name]
+                  ceiling=min(Decimal(cap),Decimal(os.environ.get("SEARCH_MISSION_BUDGET_"+currency,"0")),policy.max_cost_by_currency.get(currency,Decimal(0)))
+                  if (name not in policy.allowed_providers or int(os.environ.get("SEARCH_QUOTA_"+name.upper(),"0"))<1 or provider.cost_currency!=currency or not 0<provider.cost_amount<=ceiling or not provider.execution_allowed):
+                      print(name,"blocked",flush=True)
+                      continue
+                  gateway=SearchGateway([provider],global_quotas={name:1})
+                  limited=SearchPolicy(provider_order=(name,),allowed_providers=frozenset({name}),max_providers_per_query=1,max_cost_by_currency={currency:ceiling},retries=0,timeout_seconds=22,cache_ttl_seconds=0)
+                  req=SearchRequest(query="awslabs/palace latest stable release GitHub",limit=10,language="en-US",mission_id="stage-1037-once",correlation_id="stage-1037-"+name)
+                  answer=await gateway.search(req,limited)
+                  print(name,"wire",host in sent,"attempts",[(a.state.value,str(a.reason),a.latency_ms,a.result_count,str(a.cost_amount)) for a in answer.diagnostics.attempts],
+                        "official",sum(r.url.startswith("https://github.com/awslabs/palace") for r in answer.results if isinstance(r.url,str)),
+                        "v0.20.0",sum("0.20.0" in str(r.url)+r.title+r.snippet for r in answer.results),flush=True)
+          asyncio.run(main())
+          PY
