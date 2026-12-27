@@ -32,7 +32,7 @@ async def probe():
                         config.get("formats"),
                         "engines",
                         [
-                            e["name"]
+                            (e["name"], e.get("timeout"))
                             for e in config.get("engines", [])
                             if "general" in e.get("categories", []) and e.get("enabled")
                         ],
@@ -76,6 +76,26 @@ async def probe():
             )
         except (httpx.HTTPError, ValueError) as exc:
             print("direct", type(exc).__name__, flush=True)
+        try:
+            extra = await internal.post(
+                "http://searxng:8080/search",
+                data={
+                    "q": "Python",
+                    "language": "en-US",
+                    "format": "json",
+                    "engines": "wikipedia,wikidata",
+                },
+                timeout=15,
+            )
+            data = extra.json()
+            print(
+                "reference engines",
+                len(data.get("results", [])),
+                data.get("unresponsive_engines", []),
+                flush=True,
+            )
+        except (httpx.HTTPError, ValueError) as exc:
+            print("reference", type(exc).__name__, flush=True)
     token = secrets.token_hex(32)
     os.environ["AIMETON_MCP_SEARCH_TOKEN"] = token
     server = build_search_mcp(
