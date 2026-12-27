@@ -40,6 +40,42 @@ async def probe():
                     )
             except (httpx.HTTPError, ValueError) as exc:
                 print("internal", path, type(exc).__name__, flush=True)
+        try:
+            form = {
+                "q": "Python official documentation",
+                "format": "json",
+                "language": "en-US",
+                "safesearch": 1,
+                "engines": "brave,duckduckgo,google cse,startpage,bing",
+            }
+            direct = await internal.post(
+                "http://searxng:8080/search", data=form, timeout=18
+            )
+            print(
+                "direct",
+                direct.status_code,
+                direct.headers.get("content-type"),
+                flush=True,
+            )
+            raw = direct.json()
+            print(
+                "upstream counts",
+                len(raw.get("results", [])),
+                "engine errors",
+                [
+                    row[:2]
+                    for row in raw.get("unresponsive_engines", [])
+                    if isinstance(row, list)
+                ],
+                "docs hits",
+                sum(
+                    urlsplit(row.get("url", "")).hostname == "docs.python.org"
+                    for row in raw.get("results", [])
+                ),
+                flush=True,
+            )
+        except (httpx.HTTPError, ValueError) as exc:
+            print("direct", type(exc).__name__, flush=True)
     token = secrets.token_hex(32)
     os.environ["AIMETON_MCP_SEARCH_TOKEN"] = token
     server = build_search_mcp(
@@ -100,6 +136,8 @@ async def probe():
         )
         data = result["structuredContent"]
         attempts = data["attempts"]
+        after = await rpc("tools/call", name="search_status", arguments={})
+        print("after", after["structuredContent"]["providers"], flush=True)
         relevant = sum(
             urlsplit(row["url"]).hostname == "docs.searxng.org"
             for row in data["results"]
