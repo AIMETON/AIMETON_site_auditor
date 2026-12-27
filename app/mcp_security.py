@@ -132,9 +132,10 @@ def _safe_actor(scope: Scope, token: str | None) -> str:
 class McpSecurityMiddleware:
     """Protect MCP endpoints without logging tokens or request contents."""
 
-    def __init__(self, app: ASGIApp, *, admin: bool, config: SecurityConfig | None = None) -> None:
+    def __init__(self, app: ASGIApp, *, admin: bool, search: bool = False, config: SecurityConfig | None = None) -> None:
         self.app = app
         self.admin = admin
+        self.search = search
         self.config = config or SecurityConfig.from_env()
         self.limiter = SlidingWindowLimiter(self.config.window_seconds)
         self.semaphore = asyncio.Semaphore(self.config.max_concurrency)
@@ -148,11 +149,13 @@ class McpSecurityMiddleware:
         authorization = _header(scope, b"authorization")
         token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else None
         actor = _safe_actor(scope, token)
-        profile = "admin" if self.admin else "public"
+        profile = "search" if self.search else ("admin" if self.admin else "public")
+        if self.search:
+            request_id = str(uuid4())
         started = time.perf_counter()
 
         origin = _header(scope, b"origin").rstrip("/")
-        browser_origin = origin if (not self.admin and origin in browser_mcp_origins()) else ""
+        browser_origin = origin if (not self.admin and not self.search and origin in browser_mcp_origins()) else ""
         is_preflight = (
             scope.get("method", "").upper() == "OPTIONS"
             and bool(_header(scope, b"access-control-request-method"))
@@ -184,9 +187,12 @@ class McpSecurityMiddleware:
                 message = {**message, "headers": headers}
             await send(message)
 
-        if self.admin:
+        if self.admin or self.search:
             expected = os.getenv("AIMETON_MCP_ADMIN_TOKEN", "")
-            if not expected or token is None or not hmac.compare_digest(token, expected):
+            if self.search:
+                scoped = os.getenv("AIMETON_MCP_SEARCH_TOKEN", "")
+                expected = scoped if len(scoped) >= 32 and scoped != expected and scoped.isascii() else ""
+            if not expected or token is None or not token.isascii() or not hmac.compare_digest(token, expected):
                 self._audit(actor, profile, request_id, "unauthorized", started)
                 await _send_json(
                     cors_send,

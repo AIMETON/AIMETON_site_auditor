@@ -177,19 +177,8 @@ def _search_cache_from_env() -> SearchCache | None:
     )
 
 
-@lru_cache(maxsize=1)
-def get_search_gateway() -> TracedSearchGateway:
-    debug = search_effectiveness_debug_enabled()
-    quotas = {} if debug else {
-        provider: quota
-        for provider, quota in {
-            "searxng": _quota_env("SEARCH_QUOTA_SEARXNG"),
-            "yandex": _quota_env("SEARCH_QUOTA_YANDEX"),
-            "tavily": _quota_env("SEARCH_QUOTA_TAVILY"),
-        }.items()
-        if quota is not None
-    }
-
+def build_search_providers(*, private_searxng=None):
+    """Build fresh provider instances without sharing cache, traces or credentials with clients."""
     yandex = _scheduled(
         YandexProvider(
             os.getenv("YANDEX_SEARCH_API_KEY"),
@@ -200,7 +189,7 @@ def get_search_gateway() -> TracedSearchGateway:
         jitter_min_env="SEARCH_JITTER_YANDEX_MIN_SECONDS", jitter_min_default=0.0,
         jitter_max_env="SEARCH_JITTER_YANDEX_MAX_SECONDS", jitter_max_default=0.0,
     )
-    searxng = _scheduled(
+    searxng = private_searxng or _scheduled(
         SearxngProvider(
             os.getenv("SEARXNG_BASE_URL"),
             engines=_csv_env("SEARXNG_ENGINES", DEFAULT_SEARXNG_ENGINES),
@@ -242,8 +231,24 @@ def get_search_gateway() -> TracedSearchGateway:
         jitter_max_env="SEARCH_JITTER_TAVILY_MAX_SECONDS", jitter_max_default=0.0,
     )
 
+    return [yandex, searxng, tavily]
+
+
+@lru_cache(maxsize=1)
+def get_search_gateway() -> TracedSearchGateway:
+    debug = search_effectiveness_debug_enabled()
+    quotas = {} if debug else {
+        provider: quota
+        for provider, quota in {
+            "searxng": _quota_env("SEARCH_QUOTA_SEARXNG"),
+            "yandex": _quota_env("SEARCH_QUOTA_YANDEX"),
+            "tavily": _quota_env("SEARCH_QUOTA_TAVILY"),
+        }.items()
+        if quota is not None
+    }
+
     return TracedSearchGateway(
-        [yandex, searxng, tavily],
+        build_search_providers(),
         global_quotas=quotas,
         cache=_search_cache_from_env(),
     )

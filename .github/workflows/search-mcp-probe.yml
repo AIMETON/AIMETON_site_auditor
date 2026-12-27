@@ -1,0 +1,38 @@
+name: Isolated MCP Search Stage probe
+on:
+  push:
+    branches: [feature/1037-search-mcp]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.repository == 'AIMETON/AIMETON_site_auditor' && github.ref == 'refs/heads/feature/1037-search-mcp'
+    runs-on: [self-hosted, Linux, X64, stage, auditor]
+    environment: stage
+    timeout-minutes: 5
+    steps:
+      - name: Verify isolated candidate against internal SearXNG
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          cd "$work"
+          git init -q
+          git fetch --no-tags --depth=1 "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA" 2>/dev/null
+          unset GH_TOKEN
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          echo "Candidate $GITHUB_SHA"
+          image="$(docker inspect --format '{{.Image}}' aimeton-auditor)"
+          [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
+          chmod 755 "$work"
+          docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --user 65534:65534 --network aimeton-search --pids-limit 64 --memory 512m \
+            --tmpfs /tmp:rw,noexec,nosuid,size=32m -w /candidate \
+            -v "$work/app:/candidate/app:ro" -v "$work/scripts:/candidate/scripts:ro" \
+            -e PYTHONDONTWRITEBYTECODE=1 -e SEARXNG_BASE_URL=http://searxng:8080 \
+            --entrypoint python "$image" -m scripts.probe_search_mcp
