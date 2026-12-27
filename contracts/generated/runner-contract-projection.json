@@ -2,13 +2,13 @@
   "schema_version": "1.0-generated",
   "generation": {
     "version": 2,
-    "generated_at": "2026-11-09T14:35:04.362622Z",
+    "generated_at": "2026-12-26T06:57:15.347577Z",
     "infrastructure_repository": "AIMETON/aimeton-infrastructure",
-    "infrastructure_source_sha": "a4784f52fd81668c58e7abc340c1b65b0f7b6f1b",
+    "infrastructure_source_sha": "ddf762d5b7860d2377f4d9f2d35c961b669861e9",
     "sources": [
       {
         "path": "ops/main-server/runners.json",
-        "git_blob_sha": "ac3be24b05816beefb096194edf5c1da94314d6c"
+        "git_blob_sha": "dbbd02acdfd240c28f950f3dbe9cc8ecd46650a7"
       },
       {
         "path": "ops/burst-runner/site-auditor-runners.json",
