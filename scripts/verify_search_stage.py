@@ -53,7 +53,9 @@ def verify(token):
     }:
         raise RuntimeError("unexpected tools")
     state = rpc("tools/call", name="search_status", arguments={})["structuredContent"]
-    print("SearXNG state", state["providers"][0]["state"])
+    print("policy", state["strategy"], state["order"], state["allowed"])
+    if state["allowed"] != ["searxng"]:
+        raise RuntimeError("automated probe requires a SearXNG-only grant")
     result = rpc(
         "tools/call",
         name="web_search",
@@ -63,7 +65,7 @@ def verify(token):
             "limit": 10,
         },
     )["structuredContent"]
-    attempts = result["attempts"]
+    attempts = [a for a in result["attempts"] if a["state"] != "skipped"]
     hits = sum(
         urlsplit(r["url"]).hostname == "docs.searxng.org" for r in result["results"]
     )

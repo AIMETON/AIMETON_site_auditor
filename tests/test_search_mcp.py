@@ -11,7 +11,14 @@ from app.mcp_security import McpSecurityMiddleware
 
 
 @pytest.fixture
-def calls(monkeypatch):
+def calls(monkeypatch, tmp_path):
+    from app.search_strategy_settings import SearchStrategySettingsRepository
+
+    repo = SearchStrategySettingsRepository(tmp_path / "settings.db")
+    repo.ensure_bootstrap_default()
+    monkeypatch.setattr(sm, "get_search_strategy_settings_repository", lambda: repo)
+    for name in ("RUB", "USD"):
+        monkeypatch.delenv("AIMETON_MCP_BUDGET_" + name, raising=False)
     seen = []
 
     def reply(request):
@@ -121,7 +128,10 @@ async def test_profile(calls, monkeypatch, caplog):
 )
 async def test_failures(calls, query, reason):
     result = await sm.web_search(query)
-    assert result["attempts"][0]["reason"] == reason
+    assert (
+        next(a["reason"] for a in result["attempts"] if a["provider"] == "searxng")
+        == reason
+    )
     assert result["state"] == ("degraded" if query == "empty" else "unavailable")
     assert calls == [query] and not result["fallback_used"]
     assert "secret query" not in str(result)
@@ -168,3 +178,62 @@ def test_mixed_engine_cooldowns():
         for item in provider.upstream_cooldowns()
     }
     assert delays == {"bing": 60, "startpage": 86400}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("budget", [False, True])
+async def test_admin_fallback_with_separate_agent_budget(calls, monkeypatch, budget):
+    from app.search_gateway.models import SearchItem
+    from app.search_gateway.providers import TavilyProvider, YandexProvider
+
+    for name, value in {
+        "SEARCH_EFFECTIVENESS_DEBUG": "true",
+        "SEARCH_QUOTA_YANDEX": "1",
+        "SEARCH_QUOTA_TAVILY": "1",
+        "YANDEX_SEARCH_COST_RUB": "0.01",
+        "TAVILY_SEARCH_COST_USD": "0.008",
+        "TAVILY_TOKEN": "fixture",
+        "YANDEX_SEARCH_API_KEY": "fixture",
+        "YANDEX_CLOUD_FOLDER_ID": "fixture",
+        "SEARCH_MISSION_BUDGET_RUB": "0.01",
+        "SEARCH_MISSION_BUDGET_USD": "0.008",
+        "TAVILY_CONTRACT_ALLOWED": "true",
+    }.items():
+        monkeypatch.setenv(name, value)
+    if budget:
+        monkeypatch.setenv("AIMETON_MCP_BUDGET_RUB", "0.01")
+        monkeypatch.setenv("AIMETON_MCP_BUDGET_USD", "0.008")
+
+    async def fake(self, request, *, timeout_seconds):
+        calls.append(self.name)
+        if self.name == "yandex":
+            return []
+        return [SearchItem(url="https://example.com/", provider=self.name)]
+
+    for provider in [YandexProvider, TavilyProvider]:
+        monkeypatch.setattr(provider, "search", fake)
+    status = await sm.search_status()
+    assert not calls and status["order"] == ["searxng", "yandex", "tavily"]
+    assert status["allowed"] == (
+        ["searxng", "tavily", "yandex"] if budget else ["searxng"]
+    )
+    await sm.web_search("good")
+    assert calls == ["good"]
+    result = await sm.web_search("empty")
+    assert calls == (
+        ["good", "empty", "yandex", "tavily"] if budget else ["good", "empty"]
+    )
+    assert result["fallback_used"] == budget
+    if budget:
+        assert result["results"][0]["provider"] == "tavily"
+
+
+@pytest.mark.asyncio
+async def test_no_policy_no_calls(calls, monkeypatch):
+    def missing():
+        raise RuntimeError("sensitive settings error")
+
+    monkeypatch.setattr(sm, "effective_policy", missing)
+    assert (await sm.web_search("test"))["reason"] == "policy_unavailable"
+    assert (await sm.search_status())["reason"] == "policy_unavailable"
+    assert not calls

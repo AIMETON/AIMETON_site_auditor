@@ -14,93 +14,12 @@ from app.search_mcp import build_search_mcp
 
 
 async def probe():
-    async with httpx.AsyncClient(trust_env=False, timeout=5) as internal:
-        for path in ("/", "/config"):
-            try:
-                reply = await internal.get("http://searxng:8080" + path)
-                print(
-                    "internal",
-                    path,
-                    reply.status_code,
-                    reply.elapsed.total_seconds(),
-                    flush=True,
-                )
-                if path == "/config" and reply.is_success:
-                    config = reply.json()
-                    print(
-                        "formats",
-                        config.get("formats"),
-                        "engines",
-                        [
-                            (e["name"], e.get("timeout"))
-                            for e in config.get("engines", [])
-                            if e.get("enabled")
-                        ],
-                        flush=True,
-                    )
-            except (httpx.HTTPError, ValueError) as exc:
-                print("internal", path, type(exc).__name__, flush=True)
-        try:
-            form = {
-                "q": "Python official documentation",
-                "timeout_limit": "9",
-                "format": "json",
-                "language": "en-US",
-                "safesearch": 1,
-                "engines": "brave,duckduckgo,google cse,startpage,bing",
-            }
-            direct = await internal.post(
-                "http://searxng:8080/search", data=form, timeout=18
-            )
-            print(
-                "direct",
-                direct.status_code,
-                direct.headers.get("content-type"),
-                flush=True,
-            )
-            raw = direct.json()
-            print(
-                "upstream counts",
-                len(raw.get("results", [])),
-                "engine errors",
-                [
-                    row[:2]
-                    for row in raw.get("unresponsive_engines", [])
-                    if isinstance(row, list)
-                ],
-                "docs hits",
-                sum(
-                    urlsplit(row.get("url", "")).hostname == "docs.python.org"
-                    for row in raw.get("results", [])
-                ),
-                flush=True,
-            )
-        except (httpx.HTTPError, ValueError) as exc:
-            print("direct", type(exc).__name__, flush=True)
-        try:
-            extra = await internal.post(
-                "http://searxng:8080/search",
-                data={
-                    "q": "searxng",
-                    "language": "en-US",
-                    "format": "json",
-                    "engines": "wikipedia,wikidata,github,stackoverflow,pypi,arxiv",
-                },
-                timeout=15,
-            )
-            data = extra.json()
-            print(
-                "reference engines",
-                len(data.get("results", [])),
-                data.get("unresponsive_engines", []),
-                [
-                    (r.get("engine"), urlsplit(r.get("url", "")).hostname)
-                    for r in data.get("results", [])[:10]
-                ],
-                flush=True,
-            )
-        except (httpx.HTTPError, ValueError) as exc:
-            print("reference", type(exc).__name__, flush=True)
+    from app.search_strategy_settings import get_search_strategy_settings_repository
+
+    os.environ["AIMETON_RUNTIME_DB"] = "/tmp/search-probe.sqlite3"
+    get_search_strategy_settings_repository().ensure_bootstrap_default()
+    for currency in ("RUB", "USD"):
+        os.environ.pop("AIMETON_MCP_BUDGET_" + currency, None)
     token = secrets.token_hex(32)
     os.environ["AIMETON_MCP_SEARCH_TOKEN"] = token
     server = build_search_mcp(
@@ -149,7 +68,13 @@ async def probe():
         status = (await rpc("tools/call", name="search_status", arguments={}))[
             "structuredContent"
         ]
-        print("local provider state", status["providers"][0]["state"], flush=True)
+        print(
+            "local provider state",
+            status["strategy"],
+            status["order"],
+            status["allowed"],
+            flush=True,
+        )
         result = await rpc(
             "tools/call",
             name="web_search",
@@ -160,7 +85,7 @@ async def probe():
             },
         )
         data = result["structuredContent"]
-        attempts = data["attempts"]
+        attempts = [a for a in data["attempts"] if a["state"] != "skipped"]
         after = await rpc("tools/call", name="search_status", arguments={})
         print("after", after["structuredContent"]["providers"], flush=True)
         relevant = sum(

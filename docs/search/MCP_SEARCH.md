@@ -15,8 +15,15 @@ Never print or pass the token as a command argument.
 Only public queries are permitted. web_search(query, limit=10, language="ru-RU")
 accepts 1–400 characters, 1–20 results and a language like en or en-US.
 SearchGateway uses a separate memory cache (60 s), quota counter per process
-(SEARCH_QUOTA_SEARXNG), circuit and one scheduled SearXNG provider. No paid
-fallback. The trusted network must resolve SEARXNG_BASE_URL=http://searxng:8080.
+(SEARCH_QUOTA_SEARXNG), circuit and the canonical provider factory. The persisted admin strategy/order
+is narrowed by the MCP grant. No paid route by default, even with Stage debug.
+search_status displays order, effective eligibility and provider health separately.
+A paid fallback requires a separate server-side AIMETON_MCP_BUDGET_RUB or
+AIMETON_MCP_BUDGET_USD, positive mission cap, price, quota, provider permission
+and an eligible admin profile. The additional ceiling applies to the shared
+MCP mission in this worker, resets at restart, and is not a durable spending
+ledger. Do not enable sustained paid usage without durable accounting.
+No fan-out authorization or budget parameters come from the client. The trusted network must resolve SEARXNG_BASE_URL=http://searxng:8080.
 Form POST keeps queries out of URLs. No persistent Auditor trace. Search engines
 still receive the query. Results are untrusted. A cache hit does not demonstrate
 provider execution or freshness. A degraded response can include partial results
@@ -29,3 +36,13 @@ internal base URL set. This checks an ephemeral MCP profile and real upstream
 using a synthetic public query. A successful probe is not proof of deployment,
 public TLS, secret provisioning, Claude Code discovery or production readiness.
 External client acceptance requires a separate authorized live call.
+
+
+2026-12-27 Stage evidence: one authorized diagnostic per provider through
+the installed gateway in run 52042039939. Persisted Start profile uses
+searxng, yandex, tavily with fallback_first_nonempty. Yandex HTTP 200,
+10 results at 1111 ms. Tavily HTTP 403, provider_blocked at 120 ms.
+No repeats or ongoing grant. Synthetic Stage candidate 52041614061 reached
+two official documentation URLs through SearXNG. Other runs timed out.
+A non-empty reply is not a guarantee of current or correct information.
+Mixed upstream errors now use distinct cooldowns.

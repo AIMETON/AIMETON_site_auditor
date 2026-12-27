@@ -27,17 +27,6 @@ jobs:
           test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           echo "Candidate $GITHUB_SHA"
-          uptime
-          docker inspect --format 'started={{.State.StartedAt}} restarts={{.RestartCount}} oom={{.State.OOMKilled}}' aimeton-searxng
-          docker exec aimeton-searxng python -c 'import socket,time
-          for name in ("www.bing.com","search.brave.com","github.com","en.wikipedia.org"):
-              start=time.monotonic()
-              try:
-                  print("dns",name,len(socket.getaddrinfo(name,443)),round(time.monotonic()-start,3))
-              except OSError as exc:
-                  print("dns",name,type(exc).__name__)' || true
-          docker stats --no-stream --format 'cpu={{.CPUPerc}} memory={{.MemUsage}}' aimeton-searxng
-          docker logs --tail 500 aimeton-searxng 2>&1 | grep -Eo 'ReadTimeout|ConnectTimeout|ConnectError|PoolTimeout|TimeoutException|Network is unreachable|Temporary failure in name resolution|CERTIFICATE_VERIFY_FAILED|TooManyRequests|AccessDenied|Captcha|HTTPStatusError|engine timeout|ServerDisconnected|RemoteProtocolError' | sort | uniq -c || true
           image="$(docker inspect --format '{{.Image}}' aimeton-auditor)"
           [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
           chmod 755 "$work"
