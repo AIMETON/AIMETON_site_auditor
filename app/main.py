@@ -39,6 +39,8 @@ from app.audit_dialogue import run_audit_dialogue
 from app.research_control import authorize_research, bind_research, bind_settings_snapshot
 from app.research_execution import run_controlled, ResearchInterrupted
 from app.research_settings_api import router as research_settings_router
+from app.mcp_server import MCP_TRANSPORT_SECURITY
+from app.search_mcp import build_search_mcp
 from app.mcp_security import McpSecurityMiddleware
 from app.mcp_server import admin_mcp, admin_mcp_http_app, mcp, mcp_http_app
 from app.mission_orchestrator import (
@@ -91,6 +93,10 @@ from app.sef.report import (
 )
 
 
+search_mcp = build_search_mcp(MCP_TRANSPORT_SECURITY)
+search_http = search_mcp.streamable_http_app()
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     runtime_db = os.getenv("AIMETON_RUNTIME_DB", "data/runtime-core.sqlite3")
@@ -100,7 +106,7 @@ async def lifespan(_app: FastAPI):
     _app.state.retention_runner = retention_runner
     await retention_runner.start()
     try:
-        async with mcp.session_manager.run(), admin_mcp.session_manager.run():
+        async with mcp.session_manager.run(), admin_mcp.session_manager.run(), search_mcp.session_manager.run():
             yield
     finally:
         await retention_runner.stop()
@@ -131,6 +137,7 @@ async def canonical_mcp_path(request: Request, call_next):
 
 
 app.mount("/static", NoCacheStaticFiles(directory="static"), name="static")
+app.mount("/mcp-search", McpSecurityMiddleware(search_http, admin=False, search=True), name="mcp-search")
 app.mount("/mcp", McpSecurityMiddleware(mcp_http_app, admin=False), name="mcp")
 app.mount("/mcp-admin", McpSecurityMiddleware(admin_mcp_http_app, admin=True), name="mcp-admin")
 
